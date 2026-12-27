@@ -42,6 +42,10 @@ impl Auth {
             .any(|(name, value)| name == "session" && value == self.session_token)
     }
 
+    pub fn logout_cookie() -> &'static str {
+        "session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"
+    }
+
     pub fn cookie(&self) -> String {
         format!(
             "session={}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000",
@@ -81,6 +85,13 @@ mod tests {
         assert!(!auth.is_authorized(Some("other=x")));
         assert!(auth.is_authorized(Some(&format!("session={token}"))));
         assert!(auth.is_authorized(Some(&format!("theme=dark; session={token}"))));
+    }
+
+    #[test]
+    fn logout_cookie_expires_the_session() {
+        let cookie = Auth::logout_cookie();
+        assert!(cookie.starts_with("session=;"));
+        assert!(cookie.contains("Max-Age=0"));
     }
 
     #[test]

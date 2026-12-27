@@ -64,6 +64,12 @@ impl Config {
         max(1, cores * self.power as usize / 100)
     }
 
+    /// Pool stats come from the Public Pool API, so they only describe this
+    /// miner when it mines there.
+    pub fn uses_public_pool(&self) -> bool {
+        self.pool_url.contains("public-pool.io")
+    }
+
     /// Stratum username: `wallet.worker`, unless the wallet already embeds a worker name.
     pub fn stratum_user(&self) -> String {
         if self.wallet.contains('.') {
@@ -113,6 +119,13 @@ mod tests {
     }
 
     const WALLET: (&str, &str) = ("WALLET", "bc1qexamplewalletaddress0000000000");
+
+    #[test]
+    fn pool_stats_source_is_known_only_for_public_pool() {
+        assert!(cfg(&[WALLET]).unwrap().uses_public_pool());
+        let custom = cfg(&[WALLET, ("POOL_URL", "stratum+tcp://solo.ckpool.org:3333")]).unwrap();
+        assert!(!custom.uses_public_pool());
+    }
 
     #[test]
     fn wallet_is_required() {

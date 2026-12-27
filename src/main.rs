@@ -6,7 +6,7 @@ mod stats;
 use std::sync::Arc;
 
 use axum::{
-    extract::State,
+    extract::{Path, State},
     http::{header, HeaderMap, StatusCode},
     response::{Html, IntoResponse, Response},
     routing::{get, post},
@@ -17,6 +17,20 @@ use tokio::sync::{watch, RwLock};
 
 const DASHBOARD_HTML: &str = include_str!("../assets/dashboard.html");
 const LOGIN_HTML: &str = include_str!("../assets/login.html");
+
+/// Fonts ship inside the binary so the dashboard never calls a third party.
+fn font(name: &str) -> Option<&'static [u8]> {
+    match name {
+        "ibm-plex-mono-400.woff2" => {
+            Some(include_bytes!("../assets/fonts/ibm-plex-mono-400.woff2"))
+        }
+        "ibm-plex-mono-600.woff2" => {
+            Some(include_bytes!("../assets/fonts/ibm-plex-mono-600.woff2"))
+        }
+        "martian-mono.woff2" => Some(include_bytes!("../assets/fonts/martian-mono.woff2")),
+        _ => None,
+    }
+}
 
 struct App {
     cfg: config::Config,
@@ -58,7 +72,9 @@ async fn main() {
     let router = Router::new()
         .route("/", get(index))
         .route("/health", get(health))
+        .route("/fonts/{name}", get(fonts))
         .route("/api/login", post(login))
+        .route("/api/logout", post(logout))
         .route("/api/stats", get(api_stats))
         .with_state(app.clone());
 
@@ -101,6 +117,21 @@ async fn index(State(app): State<SharedApp>, headers: HeaderMap) -> Html<&'stati
     }
 }
 
+/// Public on purpose: the login page needs the fonts before any session exists.
+async fn fonts(Path(name): Path<String>) -> Response {
+    match font(&name) {
+        Some(bytes) => (
+            [
+                (header::CONTENT_TYPE, "font/woff2"),
+                (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 async fn health(State(app): State<SharedApp>) -> Json<serde_json::Value> {
     let s = app.status.read().await;
     Json(serde_json::json!({
@@ -138,12 +169,22 @@ async fn login(State(app): State<SharedApp>, Json(body): Json<LoginBody>) -> Res
     }
 }
 
+async fn logout() -> Response {
+    (
+        StatusCode::OK,
+        [(header::SET_COOKIE, auth::Auth::logout_cookie())],
+        Json(serde_json::json!({"ok": true})),
+    )
+        .into_response()
+}
+
 async fn api_stats(State(app): State<SharedApp>, headers: HeaderMap) -> Response {
     if !app.auth.is_authorized(cookie_header(&headers)) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
 
-    let (pool, network) = app.cache.get(&app.cfg.wallet).await;
+    let pool_wallet = app.cfg.uses_public_pool().then_some(app.cfg.wallet.as_str());
+    let (pool, network) = app.cache.get(pool_wallet).await;
     let cores = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(1);
@@ -161,9 +202,34 @@ async fn api_stats(State(app): State<SharedApp>, headers: HeaderMap) -> Response
             "power": app.cfg.power,
             "worker": app.cfg.stratum_user(),
             "pool_url": app.cfg.pool_url,
+            "last_error": s.last_error,
         },
+        "auth_required": app.auth.required(),
         "pool": pool,
         "network": network,
     }))
     .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_bundled_font_is_a_woff2_file() {
+        for name in [
+            "ibm-plex-mono-400.woff2",
+            "ibm-plex-mono-600.woff2",
+            "martian-mono.woff2",
+        ] {
+            let bytes = font(name).unwrap_or_else(|| panic!("{name} is not bundled"));
+            assert_eq!(&bytes[..4], b"wOF2", "{name}");
+        }
+    }
+
+    #[test]
+    fn unknown_font_names_are_not_served() {
+        assert!(font("../Cargo.toml").is_none());
+        assert!(font("dashboard.html").is_none());
+    }
 }

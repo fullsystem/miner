@@ -6,7 +6,8 @@ use tokio::sync::RwLock;
 
 const CACHE_TTL: Duration = Duration::from_secs(30);
 const FETCH_TIMEOUT: Duration = Duration::from_secs(8);
-const NEXT_HALVING_BLOCK: u64 = 1_050_000;
+const HALVING_INTERVAL: u64 = 210_000;
+const INITIAL_REWARD_SATS: u64 = 5_000_000_000;
 
 pub const POOL_API: &str = "https://public-pool.io:40557/api";
 pub const MEMPOOL_API: &str = "https://mempool.space/api";
@@ -22,14 +23,26 @@ pub struct PoolStats {
     pub accepted_shares: u64,
 }
 
-#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+/// Real network data from mempool.space. A field the API did not return is
+/// `None` (serialized as `null`), never a made-up zero.
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct NetworkStats {
-    pub btc_usd: f64,
+    pub btc_usd: Option<f64>,
     pub block_height: u64,
-    pub difficulty: f64,
-    pub last_block_pool: String,
+    pub difficulty: Option<f64>,
+    pub last_block_pool: Option<String>,
+    pub block_reward_btc: f64,
     pub halving_blocks_left: u64,
     pub halving_days_left: u64,
+}
+
+/// Block subsidy at a given height: 50 BTC, halved every 210,000 blocks.
+pub fn block_reward_btc(height: u64) -> f64 {
+    let halvings = height / HALVING_INTERVAL;
+    if halvings >= 64 {
+        return 0.0;
+    }
+    (INITIAL_REWARD_SATS >> halvings) as f64 / 100_000_000.0
 }
 
 pub fn parse_pool_stats(v: &Value) -> PoolStats {
@@ -61,27 +74,42 @@ pub fn parse_pool_stats(v: &Value) -> PoolStats {
 
 pub fn parse_network_stats(prices: &Value, height: u64, blocks: &Value) -> NetworkStats {
     let tip = &blocks[0];
-    let blocks_left = NEXT_HALVING_BLOCK.saturating_sub(height);
+    let next_halving = (height / HALVING_INTERVAL + 1) * HALVING_INTERVAL;
+    let blocks_left = next_halving - height;
     NetworkStats {
-        btc_usd: prices["USD"].as_f64().unwrap_or(0.0),
+        btc_usd: prices["USD"].as_f64(),
         block_height: height,
-        difficulty: tip["difficulty"].as_f64().unwrap_or(0.0),
+        difficulty: tip["difficulty"].as_f64(),
         last_block_pool: tip["extras"]["pool"]["name"]
             .as_str()
             .or_else(|| tip["pool"]["name"].as_str())
-            .unwrap_or("unknown")
-            .to_string(),
+            .map(str::to_string),
+        block_reward_btc: block_reward_btc(height),
         halving_blocks_left: blocks_left,
         // ~10 minutes per block
         halving_days_left: blocks_left * 10 / 1440,
     }
 }
 
+/// `None` until the first successful fetch, so the dashboard never shows a
+/// default as if it were data.
 #[derive(Default)]
 struct Cached {
-    pool: PoolStats,
-    network: NetworkStats,
+    pool: Option<PoolStats>,
+    network: Option<NetworkStats>,
     fetched_at: Option<Instant>,
+}
+
+impl Cached {
+    /// Keeps the previous value when a fetch failed.
+    fn merge(&mut self, pool: Option<PoolStats>, network: Option<NetworkStats>) {
+        if pool.is_some() {
+            self.pool = pool;
+        }
+        if network.is_some() {
+            self.network = network;
+        }
+    }
 }
 
 /// TTL cache in front of the external APIs so the dashboard can poll
@@ -104,7 +132,9 @@ impl StatsCache {
         }
     }
 
-    pub async fn get(&self, wallet: &str) -> (PoolStats, NetworkStats) {
+    /// `wallet` is `None` when the miner does not use Public Pool: its API
+    /// knows nothing about that miner, so there are no pool stats to show.
+    pub async fn get(&self, wallet: Option<&str>) -> (Option<PoolStats>, Option<NetworkStats>) {
         {
             let cached = self.inner.read().await;
             if cached.fetched_at.is_some_and(|t| t.elapsed() < CACHE_TTL) {
@@ -115,13 +145,7 @@ impl StatsCache {
         let (pool, network) = tokio::join!(self.fetch_pool(wallet), self.fetch_network());
 
         let mut cached = self.inner.write().await;
-        // Keep the previous values when a fetch fails
-        if let Some(p) = pool {
-            cached.pool = p;
-        }
-        if let Some(n) = network {
-            cached.network = n;
-        }
+        cached.merge(pool, network);
         cached.fetched_at = Some(Instant::now());
         (cached.pool.clone(), cached.network.clone())
     }
@@ -140,7 +164,8 @@ impl StatsCache {
         }
     }
 
-    async fn fetch_pool(&self, wallet: &str) -> Option<PoolStats> {
+    async fn fetch_pool(&self, wallet: Option<&str>) -> Option<PoolStats> {
+        let wallet = wallet?;
         let v = self.fetch_json(format!("{POOL_API}/client/{wallet}")).await?;
         Some(parse_pool_stats(&v))
     }
@@ -224,18 +249,56 @@ mod tests {
             "extras": {"pool": {"id": 111, "name": "Foundry USA"}}
         }]);
         let n = parse_network_stats(&prices, 956_368, &blocks);
-        assert_eq!(n.btc_usd, 61539.0);
+        assert_eq!(n.btc_usd, Some(61539.0));
         assert_eq!(n.block_height, 956_368);
-        assert_eq!(n.last_block_pool, "Foundry USA");
+        assert_eq!(n.difficulty, Some(133869853540305.4));
+        assert_eq!(n.last_block_pool.as_deref(), Some("Foundry USA"));
+        assert_eq!(n.block_reward_btc, 3.125);
         assert_eq!(n.halving_blocks_left, 1_050_000 - 956_368);
         assert_eq!(n.halving_days_left, (1_050_000 - 956_368) * 10 / 1440);
     }
 
     #[test]
-    fn network_stats_survive_missing_pool_name() {
+    fn missing_network_fields_are_absent_not_zero() {
+        let n = parse_network_stats(&json!({}), 956_368, &json!([{}]));
+        assert_eq!(n.btc_usd, None);
+        assert_eq!(n.difficulty, None);
+        assert_eq!(n.last_block_pool, None);
+    }
+
+    #[test]
+    fn block_reward_halves_every_210_000_blocks() {
+        assert_eq!(block_reward_btc(0), 50.0);
+        assert_eq!(block_reward_btc(209_999), 50.0);
+        assert_eq!(block_reward_btc(210_000), 25.0);
+        assert_eq!(block_reward_btc(840_000), 3.125);
+        assert_eq!(block_reward_btc(1_050_000), 1.5625);
+        // 64 halvings shift every satoshi out
+        assert_eq!(block_reward_btc(64 * 210_000), 0.0);
+    }
+
+    #[test]
+    fn halving_countdown_targets_the_next_halving_after_each_one() {
         let n = parse_network_stats(&json!({}), 1_060_000, &json!([{}]));
-        assert_eq!(n.last_block_pool, "unknown");
-        // Past the halving block: saturates at zero instead of underflowing
-        assert_eq!(n.halving_blocks_left, 0);
+        assert_eq!(n.block_reward_btc, 1.5625);
+        assert_eq!(n.halving_blocks_left, 1_260_000 - 1_060_000);
+    }
+
+    #[test]
+    fn cache_holds_nothing_until_a_fetch_succeeds() {
+        let mut c = Cached::default();
+        c.merge(None, None);
+        assert_eq!(c.pool, None);
+        assert_eq!(c.network, None);
+    }
+
+    #[test]
+    fn cache_keeps_previous_values_when_a_fetch_fails() {
+        let pool = parse_pool_stats(&pool_fixture());
+        let mut c = Cached::default();
+        c.merge(Some(pool.clone()), None);
+        c.merge(None, None);
+        assert_eq!(c.pool, Some(pool));
+        assert_eq!(c.network, None);
     }
 }
