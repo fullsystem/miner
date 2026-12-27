@@ -1,5 +1,6 @@
 mod auth;
 mod config;
+mod cpu;
 mod miner;
 mod stats;
 
@@ -169,6 +170,12 @@ async fn login(State(app): State<SharedApp>, Json(body): Json<LoginBody>) -> Res
     }
 }
 
+/// File name of the miner binary: tells which build is hashing without
+/// exposing a filesystem path on a dashboard that may be public.
+fn engine_name(miner_bin: &str) -> &str {
+    miner_bin.rsplit('/').next().unwrap_or(miner_bin)
+}
+
 async fn logout() -> Response {
     (
         StatusCode::OK,
@@ -202,6 +209,7 @@ async fn api_stats(State(app): State<SharedApp>, headers: HeaderMap) -> Response
             "power": app.cfg.power,
             "worker": app.cfg.stratum_user(),
             "pool_url": app.cfg.pool_url,
+            "engine": engine_name(&app.cfg.miner_bin),
             "last_error": s.last_error,
         },
         "auth_required": app.auth.required(),
@@ -225,6 +233,12 @@ mod tests {
             let bytes = font(name).unwrap_or_else(|| panic!("{name} is not bundled"));
             assert_eq!(&bytes[..4], b"wOF2", "{name}");
         }
+    }
+
+    #[test]
+    fn engine_name_is_the_file_name_only() {
+        assert_eq!(engine_name("/usr/local/bin/cpuminer-avx2-sha"), "cpuminer-avx2-sha");
+        assert_eq!(engine_name("minerd"), "minerd");
     }
 
     #[test]

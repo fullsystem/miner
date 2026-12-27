@@ -40,7 +40,7 @@ pub fn spawn_supervisor(
                 .unwrap_or(1);
             let threads = cfg.threads(cores);
 
-            // minerd logs shares to stderr; inheriting sends them to `docker logs`
+            // the miner logs shares to its own output; inheriting sends them to `docker logs`
             let spawned = Command::new(&cfg.miner_bin)
                 .args(cfg.miner_command_args(threads))
                 .stdout(Stdio::inherit())
@@ -61,6 +61,7 @@ pub fn spawn_supervisor(
                     tracing::info!(
                         pid = child.id(),
                         threads,
+                        bin = %cfg.miner_bin,
                         pool = %cfg.pool_url,
                         "miner started"
                     );
