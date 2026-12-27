@@ -236,7 +236,8 @@ footer a:hover, .donate:hover { color: var(--amber); }
     <p class="subread">
       1h avg <b id="hash1h">—</b> ·
       worker <b id="worker">—</b> ·
-      measured by <b id="hashSource">—</b>
+      measured by <b id="hashSource">—</b> ·
+      engine <b id="engine">—</b>
     </p>
     <div class="odds">
       <p class="n" id="odds">—</p>
@@ -394,6 +395,7 @@ function view(d) {
       restarts: String(m.restarts),
       pool: host,
       worker: m.worker.split(".").pop() || m.worker,
+      engine: m.engine || DASH,
       hashrate: hashValue,
       hashunit: hashUnit,
       hash1h: pool ? fmtHash(pool.hashrate_1h).join(" ") : DASH,

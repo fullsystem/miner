@@ -30,7 +30,7 @@ Check your worker at `https://web.public-pool.io/#/app/YOUR_WALLET`.
 | `POOL_URL` | `stratum+tcp://public-pool.io:21496` | Solo pool (stratum) |
 | `PORT` | `3500` | Dashboard port |
 | `DASHBOARD_PASSWORD` | — | Dashboard password; without it the panel is public read-only |
-| `MINER_BIN` | `/usr/local/bin/minerd` | Miner binary |
+| `MINER_BIN` | auto | Miner binary. Unset: the bundled cpuminer-opt build that matches your CPU |
 | `MINER_ARGS` | — | Custom miner arguments (see below) |
 
 To cap resource usage beyond `POWER`, use Docker's own CPU limit
@@ -72,9 +72,15 @@ for any engine.
 
 ## Architecture
 
-- **Hash engine**: [pooler/cpuminer](https://github.com/pooler/cpuminer)
-  (`minerd`), compiled from source during the image build — no prebuilt
+- **Hash engine**: [cpuminer-opt](https://github.com/JayDDee/cpuminer-opt)
+  (no fees, GPLv2), compiled from source during the image build — no prebuilt
   binaries in the repo, native amd64 and arm64 support.
+- **One build per CPU level**: cpuminer-opt picks its SHA-256 code at compile
+  time, so the image carries several builds (amd64: `baseline`, `avx2`,
+  `avx2-sha`, `avx512`, `avx512-sha`; arm64: `baseline`, `sha2`). At startup
+  the supervisor reads `/proc/cpuinfo` and runs the fastest one your CPU
+  supports. The dashboard shows which one is hashing (`engine`). Hardware SHA
+  is the big win: measure your own CPU with `bench/`.
 - **Supervisor/dashboard**: a Rust binary (axum + tokio) that manages the
   miner process (exponential-backoff restarts), exposes `/health`, and serves
   the panel.
@@ -90,7 +96,7 @@ for fun, learning, and to support decentralization — not for income.
 
 ```bash
 cargo test
-WALLET=bc1q... MINER_BIN=/path/to/minerd cargo run
+WALLET=bc1q... MINER_BIN=/path/to/cpuminer cargo run
 ```
 
 ## Support

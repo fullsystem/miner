@@ -53,7 +53,8 @@ impl Config {
             worker_name: get("WORKER_NAME").unwrap_or_else(|| "miner".into()),
             power,
             port,
-            miner_bin: get("MINER_BIN").unwrap_or_else(|| "/usr/local/bin/minerd".into()),
+            // Unset: the cpuminer-opt build that matches this CPU
+            miner_bin: get("MINER_BIN").unwrap_or_else(crate::cpu::detect_miner_bin),
             miner_args: get("MINER_ARGS").filter(|a| !a.trim().is_empty()),
             dashboard_password: get("DASHBOARD_PASSWORD").filter(|p| !p.is_empty()),
         })
