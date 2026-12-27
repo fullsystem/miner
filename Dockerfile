@@ -17,10 +17,10 @@ WORKDIR /src
 RUN set -eu; \
     case "$(dpkg --print-architecture)" in \
       amd64) variants="baseline=-march=x86-64 \
-                       avx2=-march=x86-64-v3 \
-                       avx2-sha=-march=x86-64-v3,-msha \
-                       avx512=-march=x86-64-v4 \
-                       avx512-sha=-march=x86-64-v4,-msha" ;; \
+                       avx2=-march=x86-64-v3,-maes \
+                       avx2-sha=-march=x86-64-v3,-maes,-msha \
+                       avx512=-march=x86-64-v4,-maes \
+                       avx512-sha=-march=x86-64-v4,-maes,-msha" ;; \
       arm64) variants="baseline=-march=armv8-a \
                        sha2=-march=armv8-a+crypto" ;; \
       *) echo "unsupported architecture" >&2; exit 1 ;; \
