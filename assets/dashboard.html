@@ -30,9 +30,10 @@
 }
 * { margin: 0; padding: 0; box-sizing: border-box; }
 [hidden] { display: none !important; }
-/* 1rem up to a 1440-wide viewport, then linear to 3.5rem at 5120 (5K) */
+/* 1rem up to a 1440-wide viewport, then linear to 3.5rem at 5120 (5K).
+   Capped at 1.9vh so the whole dashboard (about 51rem tall) fits a short window without scrolling. */
 html {
-  font-size: clamp(1rem, 0.0217rem + 1.087vw, 3.5rem);
+  font-size: clamp(1rem, min(0.0217rem + 1.087vw, 1.9vh), 3.5rem);
   scrollbar-color: var(--amber-faint) var(--bg);
   background:
     radial-gradient(75rem 31.25rem at 70% -10%, rgba(247, 147, 26, .06), transparent 60%),
